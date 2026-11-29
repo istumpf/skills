@@ -171,7 +171,8 @@ all PRs can be monitored and reconciled during the same window. Subscribe to
 `com.github.pull_request.head.changed.v1`; state changes may also be useful.
 Use `gh event listen --resource <PR URL> --event <event-type> --follow --timeout <remaining>`
 with repeated `--event` flags. Where streaming is unavailable, use bounded
-one-shot waits or polling. GitHub CLI 2.105.0 or later and account access are
+one-shot waits or polling: `stacked-pr-feedback`'s `scripts/pr_status.py --stack <top> --wait --timeout <remaining>`
+polls the whole stack and also serves as the periodic reconcile read. GitHub CLI 2.105.0 or later and account access are
 required; unsupported commands or 403 responses trigger polling fallback.
 
 Events prompt a fresh read, not a conclusion. Reconcile all heads, checks,

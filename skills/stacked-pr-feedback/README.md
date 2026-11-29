@@ -78,8 +78,11 @@ the `scripts/` directory.
 - [SKILL.md](SKILL.md): instructions loaded by the agent.
 - [scripts/collect_feedback.py](scripts/collect_feedback.py): collects the
   stack, unhandled feedback, owning PRs, and merge status as JSON.
+- [scripts/pr_status.py](scripts/pr_status.py): prints each PR's head, checks,
+  review decision, reviewer freshness, and `ai-review-data:v1` verdicts, or
+  waits on one deadline until they settle.
 
-Offline tests: `python3 -m unittest tests.test_stacked_pr_feedback -v` from the
-repository root.
+Offline tests: `python3 -m unittest tests.test_stacked_pr_feedback tests.test_pr_status -v`
+from the repository root.
 
 [Back to the skill index](../../README.md) · [MIT license](../../LICENSE)

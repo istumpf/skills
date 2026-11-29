@@ -55,6 +55,10 @@ upgrade `gh`; do not use an API fallback.
   means no findings in the inspected scope, with runtime unverified.
 
 Report repository-required review and CI status at the heads actually checked.
+`python3 <skill-dir>/scripts/pr_status.py [-R owner/repo] [--stack] <pr|branch>... [--reviewer <login>]`
+prints them per head; add `--wait [--timeout <s>]` to poll until checks finish
+and each named reviewer has reviewed the current head (exit 0 settled, 8 timed
+out). Run `--wait` in the background and read its last line.
 An empty feedback queue is not proof that an external review has run. Keep tasks
 that explicitly require external results unchecked while those results are
 pending; this skill adds no independent-review requirement.

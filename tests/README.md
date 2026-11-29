@@ -12,6 +12,9 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 for every push and pull request, on Python 3.9 and 3.13 with only Git
 installed. It needs no OpenSpec CLI, model credentials, or PR service.
 
+- `test_pr_status.py` checks the PR status reader with canned GitHub data:
+  check-state counting, `ai-review-data:v1` parsing and staleness, reviewer
+  freshness, and the wait loop's settle, change-only output, and timeout.
 - `test_stacked_pr_feedback.py` checks the feedback collector with canned
   GitHub data and a real local Git stack: stack discovery, handled-item
   detection, owner attribution, merge detection, and truncation warnings.

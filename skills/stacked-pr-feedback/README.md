@@ -77,10 +77,12 @@ the `scripts/` directory.
 
 - [SKILL.md](SKILL.md): instructions loaded by the agent.
 - [scripts/collect_feedback.py](scripts/collect_feedback.py): collects the
-  stack, unhandled feedback, owning PRs, and merge status as JSON.
+  stack, unhandled feedback, owning PRs, and merge status as JSON, or one line
+  per unhandled item with `--summary`.
 - [scripts/pr_status.py](scripts/pr_status.py): prints each PR's head, checks,
-  review decision, reviewer freshness, and `ai-review-data:v1` verdicts, or
-  waits on one deadline until they settle.
+  review decision, reviewer freshness, `ai-review-data:v1` verdicts, and
+  unhandled feedback counts, or waits on one deadline until they settle and
+  exits 9 when people's feedback is unhandled.
 
 Offline tests: `python3 -m unittest tests.test_stacked_pr_feedback tests.test_pr_status -v`
 from the repository root.

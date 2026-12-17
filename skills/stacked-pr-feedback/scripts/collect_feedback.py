@@ -21,18 +21,18 @@ query($owner: String!, $name: String!, $number: Int!) {
     pullRequest(number: $number) {
       reviews(first: 100) {
         totalCount
-        nodes { id state body url submittedAt lastEditedAt author { login } }
+        nodes { id state body url submittedAt lastEditedAt author { login __typename } }
       }
       comments(first: 100) {
         totalCount
-        nodes { id databaseId body url createdAt lastEditedAt author { login } }
+        nodes { id databaseId body url createdAt lastEditedAt author { login __typename } }
       }
       reviewThreads(first: 100) {
         totalCount
         nodes {
           id isResolved isOutdated path line originalLine
           comments(first: 50) {
-            nodes { id databaseId body url createdAt lastEditedAt author { login } }
+            nodes { id databaseId body url createdAt lastEditedAt author { login __typename } }
           }
         }
       }
@@ -77,6 +77,12 @@ def author(node):
     return (node.get("author") or {}).get("login", "ghost")
 
 
+def is_bot(node):
+    """Apps post as Bot accounts; REST-style logins end in [bot]."""
+    who = node.get("author") or {}
+    return who.get("__typename") == "Bot" or who.get("login", "").endswith("[bot]")
+
+
 def touched_at(node):
     """When a comment last changed: its edit time, else its creation time."""
     return max(node["createdAt"], node.get("lastEditedAt") or "")
@@ -114,7 +120,7 @@ def feedback_items(pr, data):
             continue
         items.append({
             "id": thread["id"], "pr": pr["number"], "source": "thread",
-            "author": author(comments[0]), "url": comments[0]["url"],
+            "author": author(comments[0]), "bot": is_bot(comments[0]), "url": comments[0]["url"],
             "reply_to": comments[0]["databaseId"],
             "path": thread["path"], "line": thread["line"] or thread["originalLine"],
             "outdated": thread["isOutdated"], "edited": edited,
@@ -125,7 +131,8 @@ def feedback_items(pr, data):
         edited = edited_after(review, reply and reply["at"])
         if review["body"].strip() and MARKER not in review["body"] and (not reply or edited):
             items.append({"id": review["id"], "pr": pr["number"], "source": "review",
-                          "author": author(review), "url": review["url"], "state": review["state"],
+                          "author": author(review), "bot": is_bot(review), "url": review["url"],
+                          "state": review["state"],
                           "edited": edited, "our_reply": reply and reply["id"],
                           "comments": [{"author": author(review), "body": review["body"]}]})
     for comment in replies:
@@ -133,7 +140,7 @@ def feedback_items(pr, data):
         edited = edited_after(comment, reply and reply["at"])
         if MARKER not in comment["body"] and (not reply or edited):
             items.append({"id": comment["id"], "pr": pr["number"], "source": "comment",
-                          "author": author(comment), "url": comment["url"],
+                          "author": author(comment), "bot": is_bot(comment), "url": comment["url"],
                           "edited": edited, "our_reply": reply and reply["id"],
                           "comments": [{"author": author(comment), "body": comment["body"]}]})
     return items
@@ -142,6 +149,13 @@ def feedback_items(pr, data):
 def truncated(data):
     return [key for key in ("reviews", "comments", "reviewThreads")
             if data[key]["totalCount"] > len(data[key]["nodes"])]
+
+
+def fetch_pr(owner, name, number, cwd=None):
+    """Reviews, conversation comments and review threads of one PR."""
+    data = gh_json(["api", "graphql", "-f", "query=" + QUERY, "-F", "owner=" + owner,
+                    "-F", "name=" + name, "-F", "number=%d" % number], cwd)
+    return data["data"]["repository"]["pullRequest"]
 
 
 def owner_pr(stack, path, line, ref, cwd=None):
@@ -185,9 +199,7 @@ def collect(start, local=None, cwd=None):
     stack = build_stack(prs, start)
     items, warnings = [], []
     for pr in stack:
-        data = gh_json(["api", "graphql", "-f", "query=" + QUERY, "-F", "owner=" + owner,
-                        "-F", "name=" + name, "-F", "number=%d" % pr["number"]], cwd)
-        data = data["data"]["repository"]["pullRequest"]
+        data = fetch_pr(owner, name, pr["number"], cwd)
         for key in truncated(data):
             warnings.append("#%d has more %s than fetched; check the PR page" % (pr["number"], key))
         items.extend(feedback_items(pr, data))
@@ -210,16 +222,47 @@ def collect(start, local=None, cwd=None):
     }
 
 
+def first_line(item):
+    body = next((c["body"] for c in item.get("comments", []) if c["body"].strip()), item.get("body", ""))
+    text = " ".join(body.split())
+    return text[:160] + ("..." if len(text) > 160 else "")
+
+
+def summary(result):
+    """One line per unhandled item, for reading without the full JSON."""
+    lines = ["stack: " + " <- ".join("#%d" % pr["number"] for pr in result["stack"]) if result["stack"]
+             else "stack: none open"]
+    if result["merged"]:
+        lines.append("merged: #%d and everything below it" % result["merged"])
+    if result["sync"]:
+        lines.append("sync: #%(pr)d targets merged #%(merged_parent)d" % result["sync"])
+    lines += ["warning: " + warning for warning in result["warnings"]]
+    for item in result["items"]:
+        where = "%s:%s" % (item["path"], item.get("line")) if item.get("path") else ""
+        flags = [flag for flag in ("bot", "edited", "outdated") if item.get(flag)]
+        owner = item.get("owner_pr")
+        head = " ".join(part for part in (
+            "#%s" % item.get("pr", "?"), item["source"], item.get("author", ""),
+            "(%s)" % ", ".join(flags) if flags else "", where,
+            "owner #%s" % owner if owner and owner != item.get("pr") else "", item.get("url", "")) if part)
+        lines.append(head + "\n    " + first_line(item))
+    lines.append("%d unhandled item(s)" % len(result["items"]))
+    return "\n".join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("start", nargs="?", help="any PR in the stack (number, URL, or head branch); "
                         "defaults to the current branch")
     parser.add_argument("--local", help="JSON list of local review findings to triage with GitHub feedback")
+    parser.add_argument("--summary", action="store_true",
+                        help="one line per unhandled item instead of JSON; read the JSON before triaging an item")
     args = parser.parse_args()
     start = args.start or run(["git", "branch", "--show-current"])
     try:
-        print(json.dumps(collect(start, args.local), indent=2))
+        result = collect(start, args.local)
+        print(summary(result) if args.summary else json.dumps(result, indent=2))
     except (ValueError, subprocess.CalledProcessError) as error:
         sys.exit(f"collect_feedback: {error}")
 

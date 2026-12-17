@@ -70,10 +70,26 @@ class ReviewerTests(unittest.TestCase):
         self.assertFalse(pr_status.reviewer_current("bot", HEAD, "2026-11-01T00:00:00Z", [], [comment], ai))
 
 
-def state(number, pending=(), reviewers=None, pr_state="OPEN"):
+def state(number, pending=(), reviewers=None, pr_state="OPEN", people=(), bots=0):
     return {"number": number, "url": f"u/{number}", "state": pr_state, "head": "abc1234", "review_decision": None,
             "checks": {"counts": {}, "failing": [], "pending": list(pending)},
-            "reviewers": reviewers or {}, "ai_review": None}
+            "reviewers": reviewers or {}, "ai_review": None, "feedback": {"people": list(people), "bots": bots}}
+
+
+REVIEW = {"source": "review", "author": "maintainer", "url": "https://example.invalid/pull/1#review-1"}
+
+
+class FeedbackTests(unittest.TestCase):
+    def test_splits_unhandled_items_by_author_kind(self):
+        items = [{**REVIEW, "bot": False, "comments": []}, {"source": "comment", "author": "scanner", "url": "c",
+                                                           "bot": True, "comments": []}]
+        self.assertEqual(pr_status.feedback_state(items), {"people": [REVIEW], "bots": 1})
+
+    def test_status_line_and_report_name_unhandled_feedback(self):
+        current = state(1, people=[REVIEW], bots=2)
+        self.assertIn("unhandled: 1 from people, 2 from bots", pr_status.line(current))
+        self.assertIn(REVIEW["url"], pr_status.report(current))
+        self.assertNotIn("unhandled", pr_status.line(state(1)))
 
 
 class WaitTests(unittest.TestCase):
@@ -98,6 +114,17 @@ class WaitTests(unittest.TestCase):
         code, lines = self.run_main([state(1, ["tests"])] * 10, ["1", "--wait", "--timeout", "60", "--interval", "30"])
         self.assertEqual(code, pr_status.TIMEOUT_EXIT)
         self.assertTrue(lines[-1].startswith("TIMEOUT"))
+
+    def test_review_posted_while_checks_ran_ends_the_wait_with_exit_9(self):
+        code, lines = self.run_main([state(1, ["tests"]), state(1, [], people=[REVIEW], bots=1)],
+                                    ["1", "--wait", "--interval", "30"])
+        self.assertEqual(code, pr_status.FEEDBACK_EXIT)
+        self.assertTrue(any(l.startswith("SETTLED") for l in lines))
+        self.assertEqual(lines[-1], f"FEEDBACK: #1 review by maintainer: {REVIEW['url']}")
+
+    def test_bot_summaries_alone_do_not_hold_the_result(self):
+        code, _ = self.run_main([state(1, [], bots=3)], ["1", "--wait"])
+        self.assertEqual(code, 0)
 
     def test_closed_prs_count_as_settled(self):
         code, _ = self.run_main([state(1, ["tests"], pr_state="MERGED")], ["1", "--wait"])

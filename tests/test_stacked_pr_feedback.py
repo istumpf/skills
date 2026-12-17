@@ -40,6 +40,25 @@ def pr_data(threads=(), reviews=(), comments=()):
             "reviewThreads": {"totalCount": len(threads), "nodes": list(threads)}}
 
 
+class SummaryTests(unittest.TestCase):
+    def test_flags_bots_and_prints_one_line_per_item(self):
+        bot = {**comment("## Not up to standards\n" + "x" * 300, login="scanner", url="c1"), "author": {"login": "scanner", "__typename": "Bot"}}
+        person = review("Please handle the empty list.", "r1")
+        items = collect_feedback.feedback_items(pr(1, "g1", "main"), pr_data(reviews=[person], comments=[bot]))
+        self.assertEqual([(i["author"], i["bot"]) for i in items], [("reviewer", False), ("scanner", True)])
+        text = collect_feedback.summary({"stack": [pr(1, "g1", "main"), pr(2, "g2", "g1")], "merged": None,
+                                         "sync": None, "warnings": ["#1 has more reviews than fetched"],
+                                         "items": items})
+        lines = text.splitlines()
+        self.assertEqual(lines[0], "stack: #1 <- #2")
+        self.assertIn("warning: #1 has more reviews", lines[1])
+        self.assertEqual(lines[2], "#1 review reviewer r1")
+        self.assertEqual(lines[3], "    Please handle the empty list.")
+        self.assertTrue(lines[4].startswith("#1 comment scanner (bot) c1"))
+        self.assertTrue(lines[5].endswith("...") and len(lines[5]) == 4 + 163)
+        self.assertEqual(lines[-1], "2 unhandled item(s)")
+
+
 class BuildStackTests(unittest.TestCase):
     prs = [pr(3, "g3", "g2"), pr(1, "g1", "main"), pr(2, "g2", "g1"), pr(9, "other", "main")]
 

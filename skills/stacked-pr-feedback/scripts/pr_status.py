@@ -2,11 +2,13 @@
 """Snapshot CI and review state for PRs, or wait until it settles.
 
 For each PR prints its head, check states, the human review decision, and
-whether each named reviewer has reviewed the current head. Comments carrying an
+whether each named reviewer has reviewed the current head, and the feedback
+collect_feedback.py counts as unhandled. Comments carrying an
 `ai-review-data:v1` JSON block also show their verdict and findings. With
 --wait it polls on one deadline, prints a line whenever a PR's state changes,
-and exits 0 once every check is terminal and every named reviewer is current,
-or 8 at the deadline. Needs `gh` (authenticated).
+and stops once every check is terminal and every named reviewer is current:
+exit 0 when no person's feedback is left unhandled, 9 when some is, or 8 at the
+deadline. Needs `gh` (authenticated).
 """
 
 import argparse
@@ -21,6 +23,7 @@ AI_REVIEW_MARKER = "ai-review-data:v1"
 PENDING = {"PENDING", "QUEUED", "IN_PROGRESS", "EXPECTED", "WAITING", "REQUESTED", ""}
 PR_FIELDS = "number,url,headRefName,baseRefName,headRefOid,state,title,reviewDecision,statusCheckRollup"
 TIMEOUT_EXIT = 8
+FEEDBACK_EXIT = 9
 
 
 def run(args):
@@ -85,6 +88,21 @@ def reviewer_current(login, head, head_time, reviews, comments, ai):
     return any((c.get("updated_at") or c.get("created_at") or "") >= head_time for c in own)
 
 
+def collector():
+    """collect_feedback.py from this directory, which decides what counts as handled."""
+    here = Path(__file__).resolve().parent / "collect_feedback.py"
+    spec = importlib.util.spec_from_file_location("collect_feedback", here)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def feedback_state(items):
+    """Unhandled items split by author kind. A person's comment needs an answer; a bot's summary usually does not."""
+    people = [{"source": i["source"], "author": i["author"], "url": i["url"]} for i in items if not i.get("bot")]
+    return {"people": people, "bots": sum(1 for i in items if i.get("bot"))}
+
+
 def snapshot(pr, repo, reviewers):
     """State of one PR. `pr` holds PR_FIELDS from `gh pr view/list`."""
     full = repo or pr["url"].split("github.com/", 1)[1].split("/pull/", 1)[0]
@@ -95,11 +113,14 @@ def snapshot(pr, repo, reviewers):
     reviews = [r for page in reviews for r in page]
     head_time = gh_json(["api", f"repos/{full}/commits/{head}", "--jq", "{d: .commit.committer.date}"])["d"]
     ai = ai_review([c.get("body") or "" for c in comments], head)
+    owner, name = full.split("/")
+    feedback = collector()
+    items = feedback.feedback_items(pr, feedback.fetch_pr(owner, name, pr["number"]))
     return {"number": pr["number"], "url": pr["url"], "state": pr["state"], "head": head[:7],
             "review_decision": pr.get("reviewDecision") or None,
             "checks": summarize_checks(pr.get("statusCheckRollup")),
             "reviewers": {login: reviewer_current(login, head, head_time, reviews, comments, ai) for login in reviewers},
-            "ai_review": ai}
+            "ai_review": ai, "feedback": feedback_state(items)}
 
 
 def settled(state):
@@ -116,6 +137,9 @@ def line(state):
         parts.append("pending: " + "; ".join(checks["pending"]))
     parts.append(f"review={state['review_decision']}")
     parts += [f"{login}={'current' if ok else 'waiting'}" for login, ok in state["reviewers"].items()]
+    feedback = state["feedback"]
+    if feedback["people"] or feedback["bots"]:
+        parts.append(f"unhandled: {len(feedback['people'])} from people, {feedback['bots']} from bots")
     ai = state["ai_review"]
     if ai:
         parts.append(f"ai={ai['verdict']}@{ai['commit']}" + ("" if ai["current"] else " (stale)"))
@@ -124,6 +148,7 @@ def line(state):
 
 def report(state):
     lines = [line(state)]
+    lines += [f"    - {f['source']} by {f['author']}: {f['url']}" for f in state["feedback"]["people"]]
     for f in (state["ai_review"] or {}).get("findings", []):
         where = f"{(f['file'] or '').split('/')[-1]}:{f['lines']}" if f["file"] else ""
         lines.append(f"    - {f['severity']}: {f['title']} [{where}] {f['detail'] or ''}".rstrip())
@@ -132,12 +157,8 @@ def report(state):
 
 def load_prs(targets, repo, stack):
     if stack:
-        here = Path(__file__).resolve().parent / "collect_feedback.py"
-        spec = importlib.util.spec_from_file_location("collect_feedback", here)
-        collect_feedback = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(collect_feedback)
         prs = gh_json(["pr", "list", *repo_args(repo), "--state", "open", "--limit", "200", "--json", PR_FIELDS])
-        return collect_feedback.build_stack(prs, targets[0])
+        return collector().build_stack(prs, targets[0])
     return [gh_json(["pr", "view", t, *repo_args(repo), "--json", PR_FIELDS]) for t in targets]
 
 
@@ -170,11 +191,16 @@ def main(argv=None, clock=time.monotonic, sleep=time.sleep, out=print):
         if done or clock() >= deadline:
             out(("SETTLED" if done else "TIMEOUT") + ": " + "; ".join(
                 f"#{s['number']} {'ok' if settled(s) else 'waiting'}" for s in states))
-            if done:
-                for state in states:
-                    for f in (state["ai_review"] or {}).get("findings", []):
-                        out(f"    #{state['number']} {f['severity']}: {f['title']}")
-            return 0 if done else TIMEOUT_EXIT
+            if not done:
+                return TIMEOUT_EXIT
+            for state in states:
+                for f in (state["ai_review"] or {}).get("findings", []):
+                    out(f"    #{state['number']} {f['severity']}: {f['title']}")
+            # Checks finishing says nothing about reviews: a person may have commented while they ran.
+            unhandled = [(s["number"], f) for s in states if s["state"] == "OPEN" for f in s["feedback"]["people"]]
+            for number, f in unhandled:
+                out(f"FEEDBACK: #{number} {f['source']} by {f['author']}: {f['url']}")
+            return FEEDBACK_EXIT if unhandled else 0
         sleep(min(args.interval, max(0, deadline - clock())))
 
 

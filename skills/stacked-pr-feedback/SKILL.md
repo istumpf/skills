@@ -56,9 +56,12 @@ upgrade `gh`; do not use an API fallback.
 
 Report repository-required review and CI status at the heads actually checked.
 `python3 <skill-dir>/scripts/pr_status.py [-R owner/repo] [--stack] <pr|branch>... [--reviewer <login>]`
-prints them per head; add `--wait [--timeout <s>]` to poll until checks finish
-and each named reviewer has reviewed the current head (exit 0 settled, 8 timed
-out). Run `--wait` in the background and read its last line.
+prints them per head, with a count of unhandled feedback from people and from
+bots. Add `--wait [--timeout <s>]` to poll until checks finish and each named
+reviewer has reviewed the current head: exit 0 settled with no unhandled
+feedback from people, 9 settled with some (listed as `FEEDBACK:` lines), 8 timed
+out. Run `--wait` in the background and read its tail. After every wait, run
+step 1 before reporting the stack as ready: a review can land while checks run.
 An empty feedback queue is not proof that an external review has run. Keep tasks
 that explicitly require external results unchecked while those results are
 pending; this skill adds no independent-review requirement.
@@ -68,10 +71,11 @@ pending; this skill adds no independent-review requirement.
 Fetch the stack's branches (`git fetch origin`), then run:
 
 ```sh
-python3 <skill-dir>/scripts/collect_feedback.py [<pr|branch>] [--local findings.json]
+python3 <skill-dir>/scripts/collect_feedback.py [<pr|branch>] [--local findings.json] [--summary]
 ```
 
-It prints the stack from trunk upward, unhandled items, each item's `owner_pr`
+`--summary` prints one line per unhandled item, flagging bots, for a quick
+check; read the JSON before triaging. The JSON gives the stack from trunk upward, unhandled items, each item's `owner_pr`
 (the lowest PR whose own commits introduced the commented line; `null` when the
 code predates the stack or has no line), a `sync` entry when the bottom PR's
 parent already merged, and warnings about truncated results. Handled means a

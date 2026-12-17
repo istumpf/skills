@@ -14,10 +14,12 @@ installed. It needs no OpenSpec CLI, model credentials, or PR service.
 
 - `test_pr_status.py` checks the PR status reader with canned GitHub data:
   check-state counting, `ai-review-data:v1` parsing and staleness, reviewer
-  freshness, and the wait loop's settle, change-only output, and timeout.
+  freshness, unhandled feedback split by people and bots, and the wait loop's
+  settle, change-only output, feedback exit, and timeout.
 - `test_stacked_pr_feedback.py` checks the feedback collector with canned
   GitHub data and a real local Git stack: stack discovery, handled-item
-  detection, owner attribution, merge detection, and truncation warnings.
+  detection, owner attribution, merge detection, truncation warnings, and the
+  one-line summary.
 - `test_comparison.py` checks the comparison harness below, including that
   every hidden trap separates a correct implementation from a naive one and
   that each mutant fails its own trap and no other.

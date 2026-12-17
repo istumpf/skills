@@ -183,6 +183,8 @@ timeout. Invalidate evidence for changed heads. Never restart the shared
 clock for a PR, event, or reconnection. Stop early when all configured analyses
 are terminal; cancel listeners and clean up on completion or failure. Exit 8
 means the listener timed out, not that analysis passed or the PR failed.
+`pr_status.py --wait` exits 9 when it settles with unhandled feedback from
+people; every wait, however it ends, is followed by a feedback collection.
 Subscriptions can persist after exit and are limited; clean up only those
 created and owned by this run when appropriate. Report pending or unavailable
 analysis distinctly; neither is a clean result.
